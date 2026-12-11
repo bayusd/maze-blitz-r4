@@ -1,16 +1,61 @@
 import os,sys
 T=bytes.maketrans(b'#\n.SE',b'00111')
 REV=bytes.fromhex('008040c020a060e0109050d030b070f0088848c828a868e8189858d838b878f8048444c424a464e4149454d434b474f40c8c4ccc2cac6cec1c9c5cdc3cbc7cfc028242c222a262e2129252d232b272f20a8a4aca2aaa6aea1a9a5ada3aba7afa068646c626a666e6169656d636b676f60e8e4ece2eae6eee1e9e5ede3ebe7efe018141c121a161e1119151d131b171f1098949c929a969e9199959d939b979f9058545c525a565e5159555d535b575f50d8d4dcd2dad6ded1d9d5ddd3dbd7dfd038343c323a363e3139353d333b373f30b8b4bcb2bab6beb1b9b5bdb3bbb7bfb078747c727a767e7179757d737b777f70f8f4fcf2faf6fef1f9f5fdf3fbf7fff')
-_portal=None
 def revbits(op,L):
 	n=(L+7)//8
 	return int.from_bytes(op.to_bytes(n,'little')[::-1].translate(REV),'little')>>(n*8-L)
+_P=None
+_PS='''def portal(op,s,e,W):
+	Jv=op&(op>>W|op<<W);Jh=op&(op>>1|op<<1);P=(Jv&Jh)|s|e
+	tn=P.bit_count();opc=op.bit_count()
+	if tn>900 or tn*8>=opc:return None
+	nb=(op.bit_length()+7)//8;Pb=P.to_bytes(nb,'little');offs=[]
+	for bi,bv in enumerate(Pb):
+		while bv:
+			l=bv&-bv;bv^=l;offs.append(bi*8+l.bit_length()-1)
+	n=len(offs);si=offs.index(s.bit_length()-1);ei=offs.index(e.bit_length()-1)
+	adj=[[] for _ in range(n)];opb=op.to_bytes(nb,'little');hm={}
+	for i in range(n-1):
+		o1=offs[i];o2=offs[i+1]
+		if o1//W==o2//W:
+			dd=o2-o1;m=hm.get(dd)
+			if m is None:m=(1<<(dd+1))-1;hm[dd]=m
+			if int.from_bytes(opb[o1>>3:(o2>>3)+1],'little')>>(o1&7)&m==m:
+				adj[i].append((i+1,dd));adj[i+1].append((i,dd))
+	VRb=[];vm=op;VRb.append(vm.to_bytes(nb,'little'))
+	for k in range(1,7):
+		vm=vm&(vm>>((1<<(k-1))*W));VRb.append(vm.to_bytes(nb,'little'))
+	cols={}
+	for i,o in enumerate(offs):cols.setdefault(o%W,[]).append(i)
+	for ixs in cols.values():
+		for a,b in zip(ixs,ixs[1:]):
+			o1=offs[a];o2=offs[b];rows=(o2-o1)//W;ln=rows+1;cur=o1;ok=True;k=0
+			while ln:
+				if ln&1:
+					vb=VRb[k]
+					if not (vb[cur>>3]>>(cur&7))&1:ok=False;break
+					cur+=(1<<k)*W
+				ln>>=1;k+=1
+			if ok:adj[a].append((b,rows));adj[b].append((a,rows))
+	dist=[opc+1]*n;dist[si]=0;bk=[0]*128;bk[0]=1<<si;slots=1;d=0
+	while slots:
+		s0=d&127;m=slots>>s0
+		if m:d+=(m&-m).bit_length()-1
+		else:d+=128-s0+(slots&-slots).bit_length()-1
+		sl=d&127;slots^=1<<sl;b=bk[sl];bk[sl]=0
+		while b:
+			l=b&-b;b^=l;i=l.bit_length()-1
+			if dist[i]!=d:continue
+			if i==ei:return d
+			for j,w in adj[i]:
+				nd=d+w
+				if nd<dist[j]:dist[j]=nd;bk[nd&127]|=1<<j;slots|=1<<(nd&127)
+	return -1'''
 def portal(op,s,e,W):
-	global _portal
-	if _portal is None:
-		from portalmod import portal as _p
-		_portal=_p
-	return _portal(op,s,e,W)
+	global _P
+	if _P is None:
+		ns={};exec(_PS,ns);_P=ns['portal']
+	return _P(op,s,e,W)
 def bfs(opu,sb,tb,W,p,pfwd,cap=0):
 	f=1<<sb;af=opu&~f;d=0
 	if cap:
